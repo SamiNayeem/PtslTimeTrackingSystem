@@ -1,0 +1,787 @@
+﻿@page "/dashboard"
+@using PtslTimeTrackingSystem.Client.Models
+@using PtslTimeTrackingSystem.Models
+@using System.Net
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@inherits LayoutComponentBase
+@inject NavigationManager NavigationManager
+@inject HttpClient Http
+
+<!-- Main Dashboard Container -->
+<div class="dashboard-container">
+    <!-- Header Section -->
+    <div class="dashboard-header">
+        <div class="welcome-message">
+            <h1>Welcome back, Admin!</h1>
+            <p>Here's your daily overview</p>
+        </div>
+        <div class="current-date">
+            @DateTime.Now.ToString("dddd, MMMM dd, yyyy")
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-spinner">
+            <i class="fas fa-circle-notch fa-spin"></i>
+            <span>Loading dashboard data...</span>
+        </div>
+    }
+    else if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="error-message">
+            <i class="fas fa-exclamation-triangle"></i> @errorMessage
+            <button class="btn-retry" @onclick="ReloadData">Retry</button>
+        </div>
+    }
+    else
+    {
+        <!-- Stats Cards -->
+        <div class="stats-grid">
+            <!-- Check-ins Card -->
+            <div class="stat-card checkins">
+                <div class="card-icon">
+                    <i class="fas fa-user-check"></i>
+                </div>
+                <div class="card-content">
+                    <span class="card-title">Check-ins</span>
+                    <span class="card-value">@statusData?.CheckinCount</span>
+                </div>
+            </div>
+
+            <!-- Absent Card -->
+            <div class="stat-card absent">
+                <div class="card-icon">
+                    <i class="fas fa-user-slash"></i>
+                </div>
+                <div class="card-content">
+                    <span class="card-title">Absent</span>
+                    <span class="card-value">@statusData?.AbsentCount</span>
+                </div>
+            </div>
+
+            <!-- Late Card -->
+            <div class="stat-card late">
+                <div class="card-icon">
+                    <i class="fas fa-clock"></i>
+                </div>
+                <div class="card-content">
+                    <span class="card-title">Late Arrivals</span>
+                    <span class="card-value">@statusData?.LateCount</span>
+                </div>
+            </div>
+
+            <!-- Pending Leave Application Card -->
+            <div class="stat-card pending">
+                <div class="card-icon">
+                    <i class="fas fa-tasks"></i>
+                </div>
+                <div class="card-content">
+                    <span class="card-title">Pending Leave Application(s)</span>
+                    <span class="card-value">@statusData?.PendingLeaveCount</span>
+@*                     <button class="card-action">
+                        Review <i class="fas fa-chevron-right"></i>
+                    </button> *@
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Content Area -->
+        <div class="content-area">
+            <!-- Chart Section -->
+            <div class="chart-section">
+                <div class="section-header">
+                    <h2>Attendance Summary</h2>
+                    <div class="time-filters">
+                        <button class="active">This Week</button>
+                    </div>
+                </div>
+                <div class="chart-placeholder">
+                    @if (!string.IsNullOrEmpty(chartError))
+                    {
+                        <div class="chart-error">
+                            <i class="fas fa-exclamation-circle"></i> @chartError
+                            <button class="btn-retry" @onclick="ReloadData">Retry</button>
+                        </div>
+                    }
+                    else if (weeklyAttendance == null)
+                    {
+                        <div class="loading-chart">Loading chart data...</div>
+                    }
+                    else
+                    {
+                        <div class="chart-container">
+                            <div class="chart-bars">
+                                @foreach (var day in GetOrderedDays())
+                                {
+                                    var height = GetBarHeight(day.Value);
+                                    <div class="bar" style="height: @height%;" title="@day.Key: @day.Value">
+                                        <div class="bar-fill"></div>
+                                    </div>
+                                }
+                            </div>
+                            <div class="chart-labels">
+                                @foreach (var day in GetOrderedDays())
+                                {
+                                    <span>@day.Key.Substring(0, 3)</span>
+                                }
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Monthly Progress Pie Chart -->
+            <div class="progress-section">
+                <div class="section-header">
+                    <h2>Monthly Progress</h2>
+                    <button class="refresh-button" @onclick="LoadProgressData">
+                        <i class="fas fa-sync-alt"></i> Refresh
+                    </button>
+                </div>
+
+                @if (isLoadingProgress)
+                {
+                    <div class="loading-spinner">
+                        <i class="fas fa-spinner fa-spin"></i>
+                    </div>
+                }
+                else if (!string.IsNullOrEmpty(progressError))
+                {
+                    <div class="error-message">
+                        <i class="fas fa-exclamation-triangle"></i> @progressError
+                        <button class="btn-retry" @onclick="LoadProgressData">Retry</button>
+                    </div>
+                }
+                else
+                {
+                    <div class="pie-chart-container">
+                        <div class="pie-chart" style="--worked-percentage: @progressData?.workedPercentage">
+                            <div class="pie-segment worked"></div>
+                            <div class="pie-segment remaining"></div>
+                            <div class="pie-center">
+                                <span>@progressData?.workedPercentage%</span>
+                                <div class="pie-subtext">Completed</div>
+                            </div>
+                        </div>
+
+                        <div class="progress-details">
+                            <div class="detail-item">
+                                <div class="detail-label">Worked Hours</div>
+                                <div class="detail-value">@progressData?.totalWorkingHours</div>
+                            </div>
+                            <div class="detail-item">
+                                <div class="detail-label">Expected Hours</div>
+                                <div class="detail-value">@progressData?.expectedWorkingHours</div>
+                            </div>
+                            <div class="detail-item">
+                                <div class="detail-label">Remaining Hours</div>
+                                <div class="detail-value">@(progressData?.expectedWorkingHours - progressData?.totalWorkingHours ?? 0)</div>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</div>
+
+<style>
+    /* Base Styles */
+    :root {
+        --primary: #4f46e5;
+        --primary-dark: #4338ca;
+        --success: #10b981;
+        --warning: #f59e0b;
+        --danger: #ef4444;
+        --info: #3b82f6;
+        --text: #374151;
+        --text-light: #6b7280;
+        --bg: #f9fafb;
+        --card-bg: #ffffff;
+        --ptsl-bg: #4DB6AC;
+        --gray-light: #f3f4f6;
+        --gray-extra-light: #f9fafb;
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+
+    /* Dashboard Container */
+    .dashboard-container {
+        padding: 2rem;
+        background-color: var(--bg);
+        min-height: 100vh;
+    }
+
+    /* Header */
+    .dashboard-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        margin-bottom: 2rem;
+    }
+
+    .welcome-message h1 {
+        font-size: 1.8rem;
+        color: var(--text);
+        font-weight: 600;
+    }
+
+    .welcome-message p {
+        font-size: 1rem;
+        color: var(--text-light);
+        margin-top: 0.5rem;
+    }
+
+    .current-date {
+        font-size: 1rem;
+        color: var(--text-light);
+        font-weight: 500;
+    }
+
+    /* Stats Grid */
+    .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    .stat-card {
+        background-color: var(--card-bg);
+        border-radius: 12px;
+        padding: 1.5rem;
+        display: flex;
+        align-items: center;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        transition: transform 0.2s, box-shadow 0.2s;
+    }
+
+        .stat-card:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .stat-card.checkins {
+            border-left: 4px solid var(--success);
+        }
+
+        .stat-card.absent {
+            border-left: 4px solid var(--warning);
+        }
+
+        .stat-card.late {
+            border-left: 4px solid var(--danger);
+        }
+
+        .stat-card.pending {
+            border-left: 4px solid var(--info);
+        }
+
+    .card-icon {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        margin-right: 1rem;
+        font-size: 1.25rem;
+    }
+
+    .stat-card.checkins .card-icon {
+        background-color: rgba(16, 185, 129, 0.1);
+        color: var(--success);
+    }
+
+    .stat-card.absent .card-icon {
+        background-color: rgba(245, 158, 11, 0.1);
+        color: var(--warning);
+    }
+
+    .stat-card.late .card-icon {
+        background-color: rgba(239, 68, 68, 0.1);
+        color: var(--danger);
+    }
+
+    .stat-card.pending .card-icon {
+        background-color: rgba(59, 130, 246, 0.1);
+        color: var(--info);
+    }
+
+    .card-content {
+        flex: 1;
+    }
+
+    .card-title {
+        display: block;
+        font-size: 0.875rem;
+        color: var(--text-light);
+        margin-bottom: 0.25rem;
+    }
+
+    .card-value {
+        display: block;
+        font-size: 1.75rem;
+        font-weight: 700;
+        color: var(--text);
+        margin-bottom: 0.25rem;
+    }
+
+    .card-action {
+        background: none;
+        border: none;
+        color: var(--info);
+        font-size: 0.75rem;
+        margin-top: 0.5rem;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        padding: 0.25rem 0;
+    }
+
+    /* Content Area */
+    .content-area {
+        display: grid;
+        grid-template-columns: 2fr 1fr;
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    /* Chart Section */
+    .chart-section {
+        background-color: var(--card-bg);
+        border-radius: 12px;
+        padding: 1.5rem;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    }
+
+    .section-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1.5rem;
+    }
+
+        .section-header h2 {
+            font-size: 1.25rem;
+            color: var(--text);
+            font-weight: 600;
+        }
+
+    .time-filters {
+        display: flex;
+        gap: 0.5rem;
+    }
+
+        .time-filters button {
+            background: none;
+            border: 1px solid #e5e7eb;
+            padding: 0.375rem 0.75rem;
+            border-radius: 6px;
+            font-size: 0.75rem;
+            color: var(--text-light);
+            cursor: pointer;
+        }
+
+            .time-filters button.active {
+                background: #f3f4f6;
+                border-color: #d1d5db;
+                color: var(--text);
+                font-weight: 500;
+            }
+
+    .chart-placeholder {
+        height: 250px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .loading-chart {
+        color: var(--text-light);
+    }
+
+    .chart-container {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+        width: 85%;
+    }
+
+    .chart-bars {
+        display: flex;
+        align-items: flex-end;
+        gap: 0.5rem;
+        height: 80%;
+        padding-bottom: 1.5rem;
+    }
+
+        .chart-bars .bar {
+            flex: 1;
+            background-color: var(--ptsl-bg);
+            border-radius: 4px 4px 0 0;
+            min-height: 1px;
+            position: relative;
+            transition: height 0.5s ease;
+        }
+
+    .bar-fill {
+        position: absolute;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        background-color: var(--ptsl-bg);
+        border-radius: 4px 4px 0 0;
+    }
+
+    .chart-labels {
+        display: flex;
+        justify-content: space-between;
+    }
+
+        .chart-labels span {
+            flex: 1;
+            text-align: center;
+            font-size: 0.75rem;
+            color: var(--text-light);
+        }
+
+    /* Progress Section */
+    .progress-section {
+        background-color: var(--card-bg);
+        border-radius: 12px;
+        padding: 1.5rem;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    }
+
+    .refresh-button {
+        background: none;
+        border: none;
+        color: var(--text-light);
+        font-size: 0.875rem;
+        display: flex;
+        align-items: center;
+        gap: 0.25rem;
+        cursor: pointer;
+    }
+
+    .pie-chart-container {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 1.5rem;
+    }
+
+    .pie-chart {
+        position: relative;
+        width: 200px;
+        height: 200px;
+        border-radius: 50%;
+        background: var(--gray-light);
+    }
+
+    .pie-segment {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        clip-path: polygon(50% 50%, 50% 0, 0 0);
+    }
+
+        .pie-segment.worked {
+            background: var(--primary);
+            transform: rotate(calc(var(--worked-percentage) * 3.6deg));
+        }
+
+        .pie-segment.remaining {
+            background: var(--gray-light);
+        }
+
+    .pie-center {
+        position: absolute;
+        width: 70%;
+        height: 70%;
+        background: white;
+        border-radius: 50%;
+        top: 15%;
+        left: 15%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+    }
+
+        .pie-center span {
+            font-weight: 700;
+            font-size: 1.8rem;
+            color: var(--primary);
+            line-height: 1;
+        }
+
+    .pie-subtext {
+        font-size: 0.8rem;
+        color: var(--text-light);
+        margin-top: 0.25rem;
+    }
+
+    .progress-details {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 1rem;
+        width: 100%;
+    }
+
+    .detail-item {
+        text-align: center;
+        padding: 0.75rem;
+        background: var(--gray-extra-light);
+        border-radius: 8px;
+    }
+
+    .detail-label {
+        font-size: 0.8rem;
+        color: var(--text-light);
+        margin-bottom: 0.25rem;
+    }
+
+    .detail-value {
+        font-weight: 600;
+        font-size: 1.1rem;
+        color: var(--text);
+    }
+
+    /* Loading and Error States */
+    .loading-spinner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.75rem;
+        padding: 2rem;
+        color: var(--text-light);
+    }
+
+    .error-message, .chart-error {
+        padding: 1rem;
+        background: #fee2e2;
+        color: #b91c1c;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+    }
+
+    .btn-retry {
+        margin-left: 0.5rem;
+        padding: 0.25rem 0.5rem;
+        background: var(--danger);
+        color: white;
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+
+    /* Responsive */
+    @@media (max-width: 768px) {
+        .content-area {
+            grid-template-columns: 1fr;
+        }
+
+        .stats-grid {
+            grid-template-columns: 1fr 1fr;
+        }
+
+        .progress-details {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
+@code {
+    private DashboardStatus statusData;
+    private WeeklyAttendance weeklyAttendance;
+    private MonthlyProgress progressData;
+    private bool isLoading = true;
+    private string errorMessage;
+    private string chartError;
+    private bool isLoadingProgress = true;
+    private string progressError;
+    private long maxAttendance = 1;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAllData();
+    }
+
+    private async Task LoadAllData()
+    {
+        isLoading = true;
+        errorMessage = null;
+        chartError = null;
+        progressError = null;
+        StateHasChanged();
+
+        try
+        {
+            // Load all data in parallel
+            var statusTask = LoadStatusData();
+            var weeklyTask = LoadWeeklyAttendanceData();
+            var progressTask = LoadProgressData();
+
+            await Task.WhenAll(statusTask, weeklyTask, progressTask);
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Failed to load dashboard data";
+            Console.Error.WriteLine($"Error loading dashboard data: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task LoadStatusData()
+    {
+        try
+        {
+            var response = await Http.GetFromJsonAsync<ApiResponse<DashboardStatus>>("api/Status/GetTodayStatus");
+            
+            if (response?.StatusCode == 200 && response.Data != null)
+            {
+                statusData = response.Data;
+            }
+            else if (response?.StatusCode == 401)
+            {
+                NavigationManager.NavigateTo("/logout");
+            }
+            else
+            {
+                errorMessage = response?.Message ?? "Failed to load status data";
+            }
+        }
+        catch (HttpRequestException httpEx) when (httpEx.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            NavigationManager.NavigateTo("/logout");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "Failed to load status data";
+            Console.Error.WriteLine($"Error loading status data: {ex.Message}");
+        }
+    }
+
+    private async Task LoadWeeklyAttendanceData()
+    {
+        try
+        {
+            var response = await Http.GetFromJsonAsync<ApiResponse<WeeklyAttendance>>("api/Status/GetWeeklyAttendanceGraph");
+            
+            if (response?.StatusCode == 200 && response.Data != null)
+            {
+                weeklyAttendance = response.Data;
+                maxAttendance = CalculateMaxAttendance();
+            }
+            else if (response?.StatusCode == 401)
+            {
+                NavigationManager.NavigateTo("/logout");
+            }
+            else
+            {
+                chartError = response?.Message ?? "Failed to load weekly attendance data";
+            }
+        }
+        catch (HttpRequestException httpEx) when (httpEx.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            NavigationManager.NavigateTo("/logout");
+        }
+        catch (Exception ex)
+        {
+            chartError = "Failed to load weekly attendance data";
+            Console.Error.WriteLine($"Error loading weekly data: {ex.Message}");
+        }
+    }
+
+    private async Task LoadProgressData()
+    {
+        isLoadingProgress = true;
+        progressError = null;
+        StateHasChanged();
+
+        try
+        {
+            var response = await Http.GetFromJsonAsync<ApiResponse<MonthlyProgress>>("api/Status/GetMonthlyProgress");
+
+            if (response?.Data != null)
+            {
+                progressData = response.Data;
+            }
+            else
+            {
+                progressError = "No progress data available";
+            }
+        }
+        catch (Exception ex)
+        {
+            progressError = $"Failed to load progress data: {ex.Message}";
+        }
+        finally
+        {
+            isLoadingProgress = false;
+            StateHasChanged();
+        }
+    }
+
+    private long CalculateMaxAttendance()
+    {
+        if (weeklyAttendance == null) return 1;
+
+        var values = new[] {
+            weeklyAttendance.Sunday,
+            weeklyAttendance.Monday,
+            weeklyAttendance.Tuesday,
+            weeklyAttendance.Wednesday,
+            weeklyAttendance.Thursday,
+            weeklyAttendance.Friday,
+            weeklyAttendance.Saturday
+        };
+
+        return Math.Max(values.Max(), 1);
+    }
+
+    private Dictionary<string, long> GetOrderedDays()
+    {
+        return weeklyAttendance == null
+            ? new Dictionary<string, long>()
+            : new Dictionary<string, long>
+                {
+                    ["Monday"] = weeklyAttendance.Monday,
+                    ["Tuesday"] = weeklyAttendance.Tuesday,
+                    ["Wednesday"] = weeklyAttendance.Wednesday,
+                    ["Thursday"] = weeklyAttendance.Thursday,
+                    ["Friday"] = weeklyAttendance.Friday,
+                    ["Saturday"] = weeklyAttendance.Saturday,
+                    ["Sunday"] = weeklyAttendance.Sunday
+                };
+    }
+
+    private long GetBarHeight(long dayValue)
+    {
+        return maxAttendance == 0 ? 0 : (long)((dayValue / (double)maxAttendance) * 100);
+    }
+
+    private async Task ReloadData()
+    {
+        await LoadAllData();
+    }
+}

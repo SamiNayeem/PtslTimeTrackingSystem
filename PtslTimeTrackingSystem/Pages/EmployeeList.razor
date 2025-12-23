@@ -1,0 +1,837 @@
+﻿@page "/employee-list"
+@inject HttpClient Http
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@using System.Net.Http.Json
+@using System.Text.Json
+@using System.ComponentModel.DataAnnotations
+@using System.Text.Json.Serialization
+
+<div class="employee-container">
+    <div class="header-section">
+        <h2>Employee Directory</h2>
+        <div class="controls-container">
+            <div class="search-filter-container">
+                <div class="search-box">
+                    <i class="bi bi-search"></i>
+                    <input type="text" placeholder="Search employees..." @bind="searchTerm"
+                           @oninput="(e) => { searchTerm = e.Value?.ToString(); FilterEmployees(); }" />
+                </div>
+                <div class="team-filter">
+                    <label>Team:</label>
+                    <select @bind="selectedTeam" class="form-select">
+                        <select @bind="selectedTeam" class="form-select">
+                            <option value="0">ALL</option>
+                            <option value="1">Local Team</option>
+                            <option value="2">Tour Team</option>
+                        </select>
+                        <option value="0">All Teams</option>
+                        <option value="1">Local Team</option>
+                        <option value="2">Tour Team</option>
+                    </select>
+                </div>
+            </div>
+            <button class="refresh-btn" @onclick="LoadEmployees">
+                <i class="bi bi-search"></i> Search
+            </button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger">
+            @errorMessage
+        </div>
+    }
+
+    @if (employees == null)
+    {
+        <div class="loading-spinner">
+            <i class="fas fa-circle-notch fa-spin"></i>
+            <span>Loading data...</span>
+        </div>
+    }
+    else if (!filteredEmployees.Any())
+    {
+        <div class="empty-state">
+            <i class="bi bi-people"></i>
+            <h3>No employees found</h3>
+            <p>Try adjusting your search or team filter</p>
+        </div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="employee-table">
+                <thead>
+                    <tr>
+                        <th></th>
+                        <th>ID</th>
+                        <th>Name</th>
+                        <th>Designation</th>
+                        <th>Contact</th>
+                        <th>Team</th>
+                        <th>Joined</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var employee in filteredEmployees)
+                    {
+                        <tr>
+                            <td class="avatar-cell">
+                                @if (!string.IsNullOrEmpty(employee.ImageBase64))
+                                {
+                                    <img src="data:image/jpeg;base64,@employee.ImageBase64"
+                                         class="employee-avatar"
+                                         alt="@employee.Name" />
+                                }
+                                else
+                                {
+                                    <div class="avatar-initials">
+                                        @GetInitials(employee.Name)
+                                    </div>
+                                }
+                            </td>
+                            <td>@employee.PtslId</td>
+                            <td>
+                                <div class="employee-name">@employee.Name</div>
+                                <small class="text-muted">@GetGenderIcon(employee.Gender)</small>
+                            </td>
+                            <td>@employee.Designation</td>
+                            <td>
+                                <div><i class="bi bi-envelope"></i> @employee.Email</div>
+                                <div><i class="bi bi-telephone"></i> @employee.Phone</div>
+                            </td>
+                            <td>
+                                @GetTeamName(employee.TeamId)
+                            </td>
+                            <td>
+                                @if (employee.JoiningDate.HasValue)
+                                {
+                                    @employee.JoiningDate.Value.ToShortDateString()
+                                }
+                                else
+                                {
+                                    <span class="text-muted">N/A</span>
+                                }
+                            </td>
+                            <td>
+                                <button class="edit-btn" @onclick="() => OpenEditModal(employee)">
+                                    <i class="bi bi-pencil"></i> Edit
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</div>
+
+<!-- Edit Employee Modal -->
+@if (showEditModal)
+{
+    <div class="modal-overlay">
+        <div class="modal-container">
+            <div class="modal-header">
+                <h3>Edit Employee: @selectedEmployee?.PtslId</h3>
+                <button class="close-btn" @onclick="CloseEditModal">
+                    <i class="bi bi-x"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <EditForm Model="@modifyRequest" OnValidSubmit="@SaveEmployee">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="form-group">
+                        <label for="name">Full Name *</label>
+                        <InputText id="name" @bind-Value="modifyRequest.Name" class="form-control" />
+                        <ValidationMessage For="@(() => modifyRequest.Name)" />
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="designation">Designation *</label>
+                            <InputText id="designation" @bind-Value="modifyRequest.Designation" class="form-control" />
+                            <ValidationMessage For="@(() => modifyRequest.Designation)" />
+                        </div>
+                        <div class="form-group">
+                            <label for="email">Email *</label>
+                            <InputText id="email" @bind-Value="modifyRequest.Email" class="form-control" />
+                            <ValidationMessage For="@(() => modifyRequest.Email)" />
+                        </div>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="phone">Phone *</label>
+                            <InputText id="phone" @bind-Value="modifyRequest.Phone" class="form-control" />
+                            <ValidationMessage For="@(() => modifyRequest.Phone)" />
+                        </div>
+                        <div class="form-group">
+                            <label for="gender">Gender *</label>
+                            <InputSelect id="gender" @bind-Value="modifyRequest.Gender" class="form-control">
+                                <option value="">Select Gender</option>
+                                <option value="M">Male</option>
+                                <option value="F">Female</option>
+                                <option value="O">Other</option>
+                            </InputSelect>
+                            <ValidationMessage For="@(() => modifyRequest.Gender)" />
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="address">Address</label>
+                        <InputTextArea id="address" @bind-Value="modifyRequest.Address" class="form-control" />
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="team">Team *</label>
+                            <InputSelect id="team" @bind-Value="modifyRequest.TeamId" class="form-control">
+                                <option value="1">Local Team</option>
+                                <option value="2">Tour Team</option>
+                            </InputSelect>
+                            <ValidationMessage For="@(() => modifyRequest.TeamId)" />
+                        </div>
+                        <div class="form-group">
+                            <label for="office">Office *</label>
+                            <InputNumber id="office" @bind-Value="modifyRequest.OfficeId" class="form-control" min="1" />
+                            <ValidationMessage For="@(() => modifyRequest.OfficeId)" />
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="joiningDate">Joining Date</label>
+                        <InputDate id="joiningDate" @bind-Value="joiningDate" class="form-control" />
+                    </div>
+
+                    <div class="modal-footer">
+                        <button type="button" class="btn-danger" @onclick="DeactivateEmployee">
+                            <i class="bi bi-person-x"></i> Deactivate
+                        </button>
+                        <div>
+                            <button type="button" class="btn-secondary" @onclick="CloseEditModal">Cancel</button>
+                            <button type="submit" class="btn-primary">Save Changes</button>
+                        </div>
+                    </div>
+                </EditForm>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    .employee-container {
+        padding: 2rem;
+        max-width: 1400px;
+        margin: 0 auto;
+        font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    }
+
+    .header-section {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 2rem;
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+
+        .header-section h2 {
+            font-weight: 600;
+            color: #2c3e50;
+            margin: 0;
+            font-size: 1.75rem;
+        }
+
+    .search-container {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+    }
+
+    .search-box {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+        .search-box i {
+            position: absolute;
+            left: 12px;
+            color: #7f8c8d;
+        }
+
+        .search-box input {
+            padding: 0.5rem 1rem 0.5rem 2.5rem;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            width: 250px;
+            transition: all 0.3s;
+            font-size: 0.9rem;
+        }
+
+            .search-box input:focus {
+                outline: none;
+                border-color: #3498db;
+                box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+            }
+
+    .refresh-btn {
+        background: #f8f9fa;
+        border: 1px solid #ddd;
+        padding: 0.5rem 1rem;
+        border-radius: 8px;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-size: 0.9rem;
+    }
+
+        .refresh-btn:hover {
+            background: #e9ecef;
+        }
+
+    .alert-danger {
+        background-color: #f8d7da;
+        color: #721c24;
+        padding: 0.75rem 1.25rem;
+        margin-bottom: 1rem;
+        border: 1px solid #f5c6cb;
+        border-radius: 4px;
+    }
+
+    .table-responsive {
+        overflow-x: auto;
+        border-radius: 8px;
+        box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
+        background: white;
+    }
+
+    .employee-table {
+        width: 100%;
+        border-collapse: separate;
+        border-spacing: 0;
+    }
+
+        .employee-table th {
+            background: #f8f9fa;
+            padding: 1rem;
+            text-align: left;
+            font-weight: 600;
+            color: #495057;
+            border-bottom: 2px solid #e9ecef;
+            position: sticky;
+            top: 0;
+        }
+
+        .employee-table td {
+            padding: 1rem;
+            border-bottom: 1px solid #e9ecef;
+            vertical-align: middle;
+        }
+
+        .employee-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .employee-table tr:hover td {
+            background-color: #f8f9fa;
+        }
+
+    .avatar-cell {
+        width: 60px;
+        padding-right: 0;
+    }
+
+    .employee-avatar {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        object-fit: cover;
+    }
+
+    .avatar-initials {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        background: linear-gradient(135deg, #3498db, #9b59b6);
+        color: white;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: bold;
+    }
+
+    .employee-name {
+        font-weight: 500;
+        margin-bottom: 0.25rem;
+    }
+
+    .text-muted {
+        color: #6c757d;
+    }
+
+    .edit-btn {
+        background: #3498db;
+        color: white;
+        border: none;
+        padding: 0.5rem 1rem;
+        border-radius: 6px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        font-size: 0.875rem;
+        transition: all 0.2s;
+    }
+
+        .edit-btn:hover {
+            background: #2980b9;
+        }
+
+    /* Modal Styles */
+    .modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background: rgba(0, 0, 0, 0.5);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+    }
+
+    .modal-container {
+        background: white;
+        border-radius: 12px;
+        width: 90%;
+        max-width: 700px;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+        animation: modalFadeIn 0.3s ease;
+    }
+
+
+
+    .modal-header {
+        padding: 1.5rem;
+        border-bottom: 1px solid #eee;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+        .modal-header h3 {
+            margin: 0;
+            color: #2c3e50;
+            font-size: 1.25rem;
+        }
+
+    .close-btn {
+        background: none;
+        border: none;
+        font-size: 1.5rem;
+        cursor: pointer;
+        color: #7f8c8d;
+        padding: 0.25rem;
+    }
+
+        .close-btn:hover {
+            color: #e74c3c;
+        }
+
+    .modal-body {
+        padding: 1.5rem;
+    }
+
+    .form-group {
+        margin-bottom: 1.25rem;
+    }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+            color: #2c3e50;
+        }
+
+    .form-control {
+        width: 100%;
+        padding: 0.625rem 0.75rem;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        font-size: 1rem;
+        transition: all 0.2s;
+    }
+
+        .form-control:focus {
+            outline: none;
+            border-color: #3498db;
+            box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+        }
+
+    .form-row {
+        display: flex;
+        gap: 1rem;
+    }
+
+        .form-row .form-group {
+            flex: 1;
+        }
+
+    .modal-footer {
+        padding: 1.5rem;
+        border-top: 1px solid #eee;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .btn-primary {
+        background: #3498db;
+        color: white;
+        border: none;
+        padding: 0.625rem 1.25rem;
+        border-radius: 6px;
+        cursor: pointer;
+        transition: all 0.2s;
+        font-weight: 500;
+    }
+
+        .btn-primary:hover {
+            background: #2980b9;
+        }
+
+    .btn-secondary {
+        background: #f8f9fa;
+        color: #2c3e50;
+        border: 1px solid #ddd;
+        padding: 0.625rem 1.25rem;
+        border-radius: 6px;
+        cursor: pointer;
+        margin-right: 0.75rem;
+        transition: all 0.2s;
+        font-weight: 500;
+    }
+
+        .btn-secondary:hover {
+            background: #e9ecef;
+        }
+
+    .btn-danger {
+        background: #e74c3c;
+        color: white;
+        border: none;
+        padding: 0.625rem 1.25rem;
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        transition: all 0.2s;
+        font-weight: 500;
+    }
+
+        .btn-danger:hover {
+            background: #c0392b;
+        }
+
+    .validation-message {
+        color: #e74c3c;
+        font-size: 0.875rem;
+        margin-top: 0.25rem;
+    }
+
+    .validation-summary-errors {
+        color: #e74c3c;
+        background-color: #f8d7da;
+        padding: 0.75rem;
+        border-radius: 4px;
+        margin-bottom: 1rem;
+        border: 1px solid #f5c6cb;
+    }
+
+        .validation-summary-errors ul {
+            margin-bottom: 0;
+            padding-left: 1rem;
+        }
+
+    /* Loading and Empty States */
+    .loading-container {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 3rem;
+        text-align: center;
+    }
+
+    .spinner {
+        width: 50px;
+        height: 50px;
+        border: 5px solid #f3f3f3;
+        border-top: 5px solid #3498db;
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 1rem;
+    }
+
+
+    .empty-state {
+        text-align: center;
+        padding: 3rem;
+        color: #7f8c8d;
+    }
+
+        .empty-state i {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+            color: #bdc3c7;
+        }
+
+        .empty-state h3 {
+            color: #2c3e50;
+            margin-bottom: 0.5rem;
+        }
+</style>
+
+
+@code {
+    private List<Employee> employees = new();
+    private List<Employee> filteredEmployees = new();
+    private string searchTerm = string.Empty;
+    private int selectedTeam = 0; // 0 = ALL, 1 = Local Team, 2 = Tour Team
+    private bool showEditModal = false;
+    private Employee selectedEmployee;
+    private ModifyEmployeeRequest modifyRequest = new();
+    private DateTime? joiningDate;
+    private string errorMessage = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadEmployees();
+    }
+
+    private async Task LoadEmployees()
+    {
+        try
+        {
+            employees = null;
+            StateHasChanged();
+
+            var response = await Http.GetFromJsonAsync<ApiResponse<List<Employee>>>("api/UserList/GetUserList");
+
+            if (response?.StatusCode == 200 && response.Data != null)
+            {
+                employees = response.Data;
+                FilterEmployees();
+                errorMessage = string.Empty;
+            }
+            else
+            {
+                errorMessage = response?.Message ?? "Failed to load employees";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Error loading employees: {ex.Message}";
+        }
+    }
+
+    private void FilterEmployees()
+    {
+        if (employees == null) return;
+
+        var filtered = employees.AsEnumerable();
+
+        // Apply team filter
+        if (selectedTeam > 0)
+        {
+            filtered = filtered.Where(e => e.TeamId == selectedTeam);
+        }
+
+        // Apply search term filter
+        if (!string.IsNullOrWhiteSpace(searchTerm))
+        {
+            var term = searchTerm.ToLower();
+            filtered = filtered.Where(e =>
+                e.Name.ToLower().Contains(term) ||
+                e.PtslId.ToLower().Contains(term) ||
+                e.Designation.ToLower().Contains(term) ||
+                e.Email.ToLower().Contains(term) ||
+                e.Phone.ToLower().Contains(term)
+            );
+        }
+
+        filteredEmployees = filtered.ToList();
+    }
+
+    private string GetTeamName(int teamId)
+    {
+        return teamId switch
+        {
+            1 => "Local Team",
+            2 => "Tour Team",
+            _ => "All"
+        };
+    }
+
+    private void OpenEditModal(Employee employee)
+    {
+        selectedEmployee = employee;
+        modifyRequest = new ModifyEmployeeRequest
+            {
+                Name = employee.Name,
+                Phone = employee.Phone,
+                Designation = employee.Designation,
+                Email = employee.Email,
+                Address = employee.Address,
+                OfficeId = employee.OfficeId,
+                JoiningDate = employee.JoiningDate,
+                TeamId = employee.TeamId,
+                Gender = employee.Gender,
+                IsActive = true
+            };
+        joiningDate = employee.JoiningDate?.ToDateTime(TimeOnly.MinValue);
+        showEditModal = true;
+    }
+
+    private void CloseEditModal()
+    {
+        showEditModal = false;
+        selectedEmployee = null;
+        modifyRequest = new ModifyEmployeeRequest();
+        joiningDate = null;
+    }
+
+    private async Task SaveEmployee()
+    {
+        try
+        {
+            modifyRequest.JoiningDate = joiningDate.HasValue
+                ? DateOnly.FromDateTime(joiningDate.Value)
+                : null;
+
+            var response = await Http.PutAsJsonAsync(
+                $"api/Employee/ModifyEmployeeProfile/{selectedEmployee.PtslId}",
+                modifyRequest);
+
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadEmployees();
+                CloseEditModal();
+            }
+            else
+            {
+                var errorResponse = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+                errorMessage = errorResponse?.Title ?? "Error updating employee";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Exception: {ex.Message}";
+        }
+    }
+
+    private async Task DeactivateEmployee()
+    {
+        if (await JSRuntime.InvokeAsync<bool>("confirm", "Are you sure you want to deactivate this employee?"))
+        {
+            modifyRequest.IsActive = false;
+            await SaveEmployee();
+        }
+    }
+
+    private string GetInitials(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return "??";
+
+        var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? "??" :
+            parts.Length == 1 ? parts[0][0].ToString() : $"{parts[0][0]}{parts[^1][0]}";
+    }
+
+    private string GetGenderIcon(string gender)
+    {
+        return gender?.ToUpper() switch
+        {
+            "M" => "♂",
+            "F" => "♀",
+            _ => "⚧"
+        };
+    }
+
+    public class ApiResponse<T>
+    {
+        public int StatusCode { get; set; }
+        public string Message { get; set; }
+        public T Data { get; set; }
+    }
+
+    public class Employee
+    {
+        public string PtslId { get; set; }
+        public string Name { get; set; }
+        public string Designation { get; set; }
+        public string Email { get; set; }
+        public string Phone { get; set; }
+        public int TeamId { get; set; }
+        public int OfficeId { get; set; }
+        public string Gender { get; set; }
+        public string Address { get; set; }
+        public DateOnly? JoiningDate { get; set; }
+        public string ImageBase64 { get; set; }
+        public bool IsActive { get; set; }
+    }
+
+    public class ModifyEmployeeRequest
+    {
+        [Required(ErrorMessage = "Name is required")]
+        public string Name { get; set; }
+
+        [Required(ErrorMessage = "Designation is required")]
+        public string Designation { get; set; }
+
+        [Required(ErrorMessage = "Email is required")]
+        [EmailAddress(ErrorMessage = "Invalid email format")]
+        public string Email { get; set; }
+
+        [Required(ErrorMessage = "Phone is required")]
+        public string Phone { get; set; }
+
+        public string Address { get; set; }
+
+        [Required(ErrorMessage = "Team ID is required")]
+        [Range(1, 2, ErrorMessage = "Team must be either 1 (Local) or 2 (Tour)")]
+        public int TeamId { get; set; }
+
+        [Required(ErrorMessage = "Office ID is required")]
+        [Range(1, int.MaxValue, ErrorMessage = "Office ID must be positive")]
+        public int OfficeId { get; set; }
+
+        public DateOnly? JoiningDate { get; set; }
+
+        [Required(ErrorMessage = "Gender is required")]
+        public string Gender { get; set; }
+
+        public bool IsActive { get; set; }
+    }
+
+    public class ProblemDetails
+    {
+        public string Type { get; set; }
+        public string Title { get; set; }
+        public int Status { get; set; }
+        public Dictionary<string, string[]> Errors { get; set; }
+        public string TraceId { get; set; }
+    }
+}

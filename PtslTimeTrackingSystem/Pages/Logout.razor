@@ -1,0 +1,15 @@
+﻿@page "/logout"
+@using Blazored.LocalStorage
+@using PtslTimeTrackingSystem.Client.Services
+@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILocalStorageService LocalStorage
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        await LocalStorage.RemoveItemAsync("authToken");
+        ((CustomAuthStateProvider)AuthenticationStateProvider).NotifyUserLogout();
+        NavigationManager.NavigateTo("/");
+    }
+}

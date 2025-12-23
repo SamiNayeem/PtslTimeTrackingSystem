@@ -1,0 +1,799 @@
+﻿@page "/attendance-history"
+@using PtslTimeTrackingSystem.Models.PtslTimeTrackingSystem.Models
+@using PtslTimeTrackingSystem.Services
+@using System.Globalization
+@using Microsoft.AspNetCore.Authorization
+@inject AttendanceService AttendanceService
+@inject NavigationManager NavigationManager
+@attribute [Authorize]
+
+<div class="attendance-container">
+    <!-- Header Section -->
+    <div class="page-header">
+        <div class="header-content">
+            <h1>Attendance History</h1>
+            <p class="subtitle">View and manage employee attendance records</p>
+        </div>
+        <button class="btn btn-export" @onclick="ExportData">
+            <i class="fas fa-file-export"></i> Export Data
+        </button>
+    </div>
+
+    <!-- Filter Card -->
+    <div class="filter-card">
+        <EditForm Model="attendanceFilter" OnValidSubmit="LoadAttendance">
+            <div class="filter-grid">
+                <div class="filter-group">
+                    <label>Employee ID</label>
+                    <InputText @bind-Value="attendanceFilter.PtslId" class="form-control"
+                               placeholder="Enter employee ID" style="text-transform:uppercase" oninput="this.value = this.value.toUpperCase()" />
+                </div>
+
+                <div class="filter-group">
+                    <label>Month</label>
+                    <InputSelect @bind-Value="attendanceFilter.Month" class="form-select">
+                        @foreach (var month in Enumerable.Range(1, 12))
+                        {
+                            <option value="@month">@CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(month)</option>
+                        }
+                    </InputSelect>
+                </div>
+
+                <div class="filter-group">
+                    <label>Year</label>
+                    <InputSelect @bind-Value="attendanceFilter.Year" class="form-select">
+                        @foreach (var year in Enumerable.Range(DateTime.Now.Year - 5, 6).Reverse())
+                        {
+                            <option value="@year">@year</option>
+                        }
+                    </InputSelect>
+                </div>
+
+                <div class="filter-actions">
+                    <button class="btn btn-primary" type="submit" disabled="@isLoading">
+                        <i class="fas fa-filter"></i> Apply Filters
+                    </button>
+                    <button class="btn btn-outline" type="button" @onclick="ResetFilters" disabled="@isLoading">
+                        <i class="fas fa-broom"></i> Clear
+                    </button>
+                </div>
+            </div>
+        </EditForm>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+            <p>Loading attendance data...</p>
+        </div>
+    }
+    else if (attendanceResponse != null)
+    {
+        <!-- Employee Profile Section -->
+        @if (attendanceResponse.UserDetails != null)
+        {
+            <div class="profile-card">
+                <div class="profile-avatar">
+                    <i class="fas fa-user-circle"></i>
+                </div>
+                <div class="profile-info">
+                    <h3>@attendanceResponse.UserDetails.Name</h3>
+                    <div class="profile-meta">
+                        <span class="badge">@attendanceResponse.UserDetails.PtslId</span>
+                        <span class="month-display">
+                            <i class="fas fa-calendar-alt"></i>
+                            @CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(attendanceFilter.Month) @attendanceFilter.Year
+                        </span>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- Stats Cards -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon bg-blue">
+                    <i class="fas fa-calendar-day"></i>
+                </div>
+                <div class="stat-content">
+                    <h3>@CalculateTotalWorkingDays()</h3>
+                    <p>Days Recorded</p>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon bg-green">
+                    <i class="fas fa-clock"></i>
+                </div>
+                <div class="stat-content">
+                    <h3>@attendanceResponse.AttendanceRecords.Sum(r => r.DailyWorkingHours).ToString("F2")</h3>
+                    <p>Total Hours</p>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon bg-purple">
+                    <i class="fas fa-percentage"></i>
+                </div>
+                <div class="stat-content">
+                    <h3>@CalculateAttendanceRate()%</h3>
+                    <p>Attendance Rate</p>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon bg-orange">
+                    <i class="fas fa-user-check"></i>
+                </div>
+                <div class="stat-content">
+                    <h3>@attendanceResponse.TotalPresent</h3>
+                    <p>Present Days</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- Attendance Records Table -->
+        @if (attendanceResponse.AttendanceRecords.Any())
+        {
+            <div class="table-container nowrap">
+                <div class="table-header">
+                    <h3>Daily Attendance Records</h3>
+                    <div class="table-actions">
+                        <span class="records-count">Showing @attendanceResponse.AttendanceRecords.Count records</span>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>PTSL ID</th>
+                                <th>Name</th>
+                                <th>Day</th>
+                                <th>Status</th>
+                                <th>Check-In</th>
+                                <th>Check-Out</th>
+                                <th>Hours</th>
+                                <th>Remarks</th>
+                                <th>Team</th>
+                                <th>Office</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var record in attendanceResponse.AttendanceRecords)
+                            {
+                                <tr>
+                                    <td>@record.Date.ToString("MMM dd, yyyy")</td>
+                                    <td>@record.PtslId.ToUpper()</td>
+                                    <td>@record.Name</td>
+                                    <td>@record.Date.ToString("ddd")</td>
+                                    <td>
+                                        <span class="status-badge @GetStatusClass(record)">
+                                            @record.Status
+                                        </span>
+                                    </td>
+                                    <td>@(record.CheckIn?.ToString("hh\\:mm tt") ?? "--")</td>
+                                    <td>@(record.CheckOut?.ToString("hh\\:mm tt") ?? "--")</td>
+                                    <td><strong>@record.DailyWorkingHours.ToString("F2")</strong></td>
+                                    <td class="remarks-cell">@record.Remarks</td>
+                                    <td>@record.Team?.Name</td>
+                                    <td>@record.Office?.Name</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        }
+        else
+        {
+            <div class="empty-state">
+                <div class="empty-icon">
+                    <i class="fas fa-clipboard-list"></i>
+                </div>
+                <h4>No Attendance Records Found</h4>
+                <p>There are no records matching your current filters</p>
+                <button class="btn btn-primary" @onclick="ResetFilters">
+                    <i class="fas fa-redo"></i> Reset Filters
+                </button>
+            </div>
+        }
+    }
+</div>
+
+<style>
+    /* Design System Variables */
+    :root {
+        --primary: #4361ee;
+        --primary-light: #e6ecff;
+        --primary-dark: #3a56d4;
+        --secondary: #6c757d;
+        --success: #28a745;
+        --danger: #dc3545;
+        --warning: #ffc107;
+        --info: #17a2b8;
+        --light: #f8f9fa;
+        --dark: #343a40;
+        --gray: #6c757d;
+        --light-gray: #f1f3f5;
+        --border: #e9ecef;
+        --radius: 8px;
+        --radius-sm: 4px;
+        --shadow-sm: 0 1px 3px rgba(0,0,0,0.08);
+        --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+        --shadow-lg: 0 10px 25px rgba(0,0,0,0.1);
+        --transition: all 0.2s ease;
+        --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    /* Base Styles */
+    body {
+        font-family: var(--font-sans);
+        color: var(--dark);
+        line-height: 1.5;
+        background-color: #f8fafc;
+    }
+    
+    /* Layout Container */
+    .attendance-container {
+        max-width: 1440px;
+        margin: 0 auto;
+        padding: 2rem;
+    }
+
+    /* Header Styles */
+    .page-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 2rem;
+    }
+
+    .header-content h1 {
+        font-size: 1.75rem;
+        font-weight: 700;
+        color: var(--dark);
+        margin: 0;
+    }
+
+    .subtitle {
+        color: var(--gray);
+        font-size: 0.9375rem;
+        margin-top: 0.5rem;
+    }
+
+    /* Filter Card */
+    .filter-card {
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        padding: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    .filter-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 1.5rem;
+        align-items: flex-end;
+    }
+
+    .filter-group {
+        margin-bottom: 0;
+    }
+
+        .filter-group label {
+            display: block;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            color: var(--dark);
+            margin-bottom: 0.5rem;
+        }
+
+    .form-control, .form-select {
+        width: 100%;
+        padding: 0.625rem 1rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        font-size: 0.9375rem;
+        transition: var(--transition);
+        background-color: white;
+    }
+
+        .form-control:focus, .form-select:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px var(--primary-light);
+            outline: none;
+        }
+
+    .filter-actions {
+        display: flex;
+        gap: 0.75rem;
+        align-self: flex-end;
+    }
+
+    /* Button Styles */
+    .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+        padding: 0.625rem 1.25rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.9375rem;
+        font-weight: 500;
+        cursor: pointer;
+        transition: var(--transition);
+        border: 1px solid transparent;
+    }
+
+        .btn i {
+            font-size: 0.875rem;
+        }
+
+    .btn-primary {
+        background: var(--primary);
+        color: white;
+    }
+
+        .btn-primary:hover {
+            background: var(--primary-dark);
+            transform: translateY(-1px);
+            box-shadow: var(--shadow-sm);
+        }
+
+    .btn-outline {
+        background: white;
+        color: var(--primary);
+        border: 1px solid var(--primary);
+    }
+
+        .btn-outline:hover {
+            background: var(--primary-light);
+        }
+
+    .btn-export {
+        background: white;
+        color: var(--primary);
+        border: 1px solid var(--primary);
+    }
+
+        .btn-export:hover {
+            background: var(--primary-light);
+        }
+
+    /* Loading State */
+    .loading-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 4rem;
+        text-align: center;
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+    }
+
+    .spinner {
+        width: 2.5rem;
+        height: 2.5rem;
+        border: 3px solid var(--primary-light);
+        border-top-color: var(--primary);
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 1rem;
+    }
+
+    @@keyframes spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    /* Profile Card */
+    .profile-card {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+        background: white;
+        border-radius: var(--radius);
+        padding: 1.5rem;
+        margin-bottom: 1.5rem;
+        box-shadow: var(--shadow-sm);
+    }
+
+    .profile-avatar {
+        width: 3.5rem;
+        height: 3.5rem;
+        border-radius: 50%;
+        background: var(--primary-light);
+        color: var(--primary);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.75rem;
+    }
+
+    .profile-info h3 {
+        font-size: 1.25rem;
+        margin: 0 0 0.25rem 0;
+        color: var(--dark);
+    }
+
+    .profile-meta {
+        display: flex;
+        gap: 1rem;
+        font-size: 0.875rem;
+        color: var(--secondary);
+        align-items: center;
+    }
+
+    .badge {
+        background: var(--dark);
+        color: white;
+        padding: 0.25rem 0.75rem;
+        border-radius: 1rem;
+        font-size: 0.75rem;
+        font-weight: 500;
+    }
+
+    .month-display {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+    /* Stats Grid */
+    .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 1.5rem;
+        margin-bottom: 2rem;
+    }
+
+    .stat-card {
+        background: white;
+        border-radius: var(--radius);
+        padding: 1.5rem;
+        display: flex;
+        align-items: center;
+        gap: 1.25rem;
+        box-shadow: var(--shadow-sm);
+        transition: var(--transition);
+    }
+
+        .stat-card:hover {
+            transform: translateY(-3px);
+            box-shadow: var(--shadow-md);
+        }
+
+    .stat-icon {
+        width: 3rem;
+        height: 3rem;
+        border-radius: var(--radius);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 1.25rem;
+        color: white;
+    }
+
+    .bg-blue {
+        background: var(--primary);
+    }
+
+    .bg-green {
+        background: var(--success);
+    }
+
+    .bg-purple {
+        background: #6a5acd;
+    }
+
+    .bg-orange {
+        background: #fd7e14;
+    }
+
+    .stat-content h3 {
+        font-size: 1.5rem;
+        margin: 0 0 0.25rem 0;
+        color: var(--dark);
+    }
+
+    .stat-content p {
+        font-size: 0.875rem;
+        color: var(--secondary);
+        margin: 0;
+    }
+
+    /* Table Container */
+    .table-container {
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        overflow: hidden;
+    }
+
+    .table-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 1.25rem 1.5rem;
+        border-bottom: 1px solid var(--border);
+    }
+
+        .table-header h3 {
+            font-size: 1.125rem;
+            font-weight: 600;
+            margin: 0;
+            color: var(--dark);
+        }
+
+    .records-count {
+        font-size: 0.8125rem;
+        color: var(--secondary);
+    }
+
+    /* Data Table */
+    .data-table {
+        width: 100%;
+        border-collapse: collapse;
+    }
+
+        .data-table th {
+            padding: 1rem 1.5rem;
+            text-align: left;
+            font-size: 0.8125rem;
+            font-weight: 600;
+            color: var(--secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            background: var(--light-gray);
+            border-bottom: 1px solid var(--border);
+        }
+
+        .data-table td {
+            padding: 1rem 1.5rem;
+            font-size: 0.9375rem;
+            border-bottom: 1px solid var(--border);
+            vertical-align: middle;
+        }
+
+        .data-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        .data-table tr:hover td {
+            background: var(--primary-light);
+        }
+
+    /* Status Badges */
+    .status-badge {
+        display: inline-block;
+        padding: 0.35rem 0.75rem;
+        border-radius: 1rem;
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-align: center;
+        min-width: 5rem;
+    }
+
+        .status-badge.present {
+            background: #e6f7ee;
+            color: var(--success);
+        }
+
+        .status-badge.late {
+            background: #fff3e6;
+            color: #e67e22;
+        }
+
+        .status-badge.absent {
+            background: #fce8e8;
+            color: var(--danger);
+        }
+
+        .status-badge.not-checked-in {
+            background: #e6f3ff;
+            color: var(--info);
+        }
+
+    /* Table Cells */
+    .remarks-cell {
+        max-width: 200px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Empty State */
+    .empty-state {
+        text-align: center;
+        padding: 3rem;
+        background: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        margin-top: 1.5rem;
+    }
+
+    .empty-icon {
+        font-size: 3rem;
+        color: #adb5bd;
+        margin-bottom: 1.5rem;
+    }
+
+    .empty-state h4 {
+        font-size: 1.25rem;
+        margin: 0 0 0.5rem 0;
+        color: var(--dark);
+    }
+
+    .empty-state p {
+        color: var(--secondary);
+        margin-bottom: 1.5rem;
+    }
+
+    /* Responsive Adjustments */
+    @@media (max-width: 1200px) {
+        .attendance-container {
+            padding: 1.5rem;
+        }
+    }
+
+    @@media (max-width: 992px) {
+        .filter-grid {
+            grid-template-columns: 1fr 1fr;
+        }
+
+        .filter-actions {
+            grid-column: span 2;
+        }
+    }
+
+    @@media (max-width: 768px) {
+        .page-header {
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 1rem;
+        }
+
+        .filter-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .filter-actions {
+            grid-column: span 1;
+        }
+
+        .stats-grid {
+            grid-template-columns: 1fr 1fr;
+        }
+
+        .data-table th,
+        .data-table td {
+            padding: 0.75rem;
+        }
+    }
+
+    @@media (max-width: 576px) {
+        .attendance-container {
+            padding: 1rem;
+        }
+
+        .stats-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .profile-card {
+            flex-direction: column;
+            text-align: center;
+        }
+
+        .profile-meta {
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+    }
+</style>
+
+@code {
+    private AttendanceFilter attendanceFilter = new()
+        {
+            PtslId = null,
+            Month = DateTime.Now.Month,
+            Year = DateTime.Now.Year
+        };
+
+    private AttendanceResponse? attendanceResponse;
+    private bool isLoading = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAttendance();
+    }
+
+    private async Task LoadAttendance()
+    {
+        isLoading = true;
+        StateHasChanged();
+        try
+        {
+            attendanceResponse = await AttendanceService.GetAttendanceAsync(
+                attendanceFilter.PtslId,
+                attendanceFilter.Month,
+                attendanceFilter.Year);
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task ResetFilters()
+    {
+        attendanceFilter = new AttendanceFilter
+            {
+                PtslId = null,
+                Month = DateTime.Now.Month,
+                Year = DateTime.Now.Year
+            };
+        await LoadAttendance();
+    }
+
+
+    private async Task ExportData()
+    {
+        // Placeholder logic — implement CSV or Excel export later
+        Console.WriteLine("Exporting data...");
+    }
+
+    private string GetStatusClass(AttendanceRecord record)
+    {
+        return record.Status switch
+        {
+            "Present" when record.CheckIn.HasValue && record.CheckIn.Value.TimeOfDay < new TimeSpan(10, 30, 0) => "present",
+            "Present" => "late",
+            "Absent" => "absent",
+            "Not Checked In" => "not-checked-in",
+            _ => ""
+        };
+    }
+
+    private double CalculateAttendanceRate()
+    {
+        if (attendanceResponse?.AttendanceRecords == null || !attendanceResponse.AttendanceRecords.Any())
+            return 0;
+
+        int workingDays = attendanceResponse.AttendanceRecords.Count(r =>
+            string.IsNullOrEmpty(r.Remarks) ||
+            !(r.Remarks.Contains("Holiday", StringComparison.OrdinalIgnoreCase) ||
+              r.Remarks.Contains("Weekend", StringComparison.OrdinalIgnoreCase)));
+
+        return workingDays > 0
+            ? Math.Round(attendanceResponse.TotalPresent / (double)workingDays * 100, 1)
+            : 0;
+    }
+
+    public int CalculateTotalWorkingDays()
+    {
+        int workingDays = attendanceResponse.AttendanceRecords.Count(r =>
+           string.IsNullOrEmpty(r.Remarks) ||
+           !(r.Remarks.Contains("Holiday", StringComparison.OrdinalIgnoreCase) ||
+             r.Remarks.Contains("Weekend", StringComparison.OrdinalIgnoreCase)));
+
+        return workingDays;
+    }
+
+    private class AttendanceFilter
+    {
+        public string? PtslId { get; set; }
+        public int Month { get; set; }
+        public int Year { get; set; }
+    }
+
+
+}

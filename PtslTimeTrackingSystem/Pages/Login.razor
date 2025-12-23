@@ -1,0 +1,431 @@
+﻿@page "/"
+@using PtslTimeTrackingSystem.Services
+@using PtslTimeTrackingSystem.Client.Models
+@using Microsoft.AspNetCore.Components.Authorization
+@using PtslTimeTrackingSystem.Client.Services
+@using Blazored.LocalStorage
+@inject AuthService AuthService
+@inject NavigationManager NavigationManager
+@inject AuthenticationStateProvider AuthenticationStateProvider
+@inject ILocalStorageService LocalStorage
+
+<div class="login-container">
+    <div class="login-background">
+        <div class="shape shape-1"></div>
+        <div class="shape shape-2"></div>
+        <div class="shape shape-3"></div>
+        <div class="shape shape-4"></div>
+    </div>
+
+    <div class="login-card @(cardAnimation)">
+        <div class="login-header">
+            <div class="d-flex align-content-center align-items-xl-center">
+                <img src="./images/PTSL_Logo.jpg" alt="Logo" class="logo" />
+                <h2 class="welcome-text">Prime Tech Solution Ltd.</h2>
+            </div>
+            
+
+            <p class="subtext">Please sign in to continue</p>
+        </div>
+
+        <EditForm Model="@loginModel" OnValidSubmit="HandleLogin">
+            <DataAnnotationsValidator />
+            <ValidationSummary class="validation-summary" />
+
+            <div class="form-group @(inputAnimation)">
+                <label for="username" class="form-label">Username</label>
+                <div class="input-container">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="#999" viewBox="0 0 16 16">
+                        <path d="M8 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm2-3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zm4 8c0 1-1 1-1 1H3s-1 0-1-1 1-4 6-4 6 3 6 4zm-1-.004c-.001-.246-.154-.986-.832-1.664C11.516 10.68 10.289 10 8 10c-2.29 0-3.516.68-4.168 1.332-.678.678-.83 1.418-.832 1.664h10z" />
+                    </svg>
+                    <InputText id="username" @bind-Value="loginModel.Username" class="form-control" placeholder="Enter username" />
+                </div>
+                <ValidationMessage For="@(() => loginModel.Username)" class="validation-message" />
+            </div>
+
+            <div class="form-group @(inputAnimation)" style="animation-delay: 0.1s">
+                <label for="password" class="form-label">Password</label>
+                <div class="input-container">
+                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="#999" viewBox="0 0 16 16">
+                        <path d="M8 1a2 2 0 0 1 2 2v4H6V3a2 2 0 0 1 2-2zm3 6V3a3 3 0 0 0-6 0v4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" />
+                    </svg>
+                    <InputText id="password" type="password" @bind-Value="loginModel.Password" class="form-control" placeholder="Enter password" />
+                </div>
+                <ValidationMessage For="@(() => loginModel.Password)" class="validation-message" />
+            </div>
+
+            <div class="form-footer @(buttonAnimation)">
+                <button type="submit" class="login-button" disabled="@isLoading">
+                    @if (isLoading)
+                    {
+                        <span class="spinner"></span>
+                    }
+                    else
+                    {
+                        <span>Sign In</span>
+                    }
+                </button>
+            </div>
+        </EditForm>
+
+        @if (!string.IsNullOrEmpty(errorMessage))
+        {
+            <div class="error-message @(errorAnimation)">@errorMessage</div>
+        }
+
+        <div class="login-footer">
+            <a href="#" class="forgot-password">Forgot password?</a>
+        </div>
+    </div>
+</div>
+
+<style>
+    @@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&display=swap');
+
+    :root {
+        --primary-color: #4361ee;
+        --primary-dark: #3a56d4;
+        --error-color: #f94144;
+        --success-color: #43aa8b;
+        --text-color: #2b2d42;
+        --text-light: #8d99ae;
+        --bg-color: #f8f9fa;
+        --card-bg: #ffffff;
+    }
+
+    * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+    }
+
+    body {
+        font-family: 'Poppins', sans-serif;
+        background-color: var(--bg-color);
+        color: var(--text-color);
+        
+    }
+
+    .login-container {
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        min-height: 75vh;
+        position: relative;
+        overflow: hidden;
+        padding: 20px;
+    }
+
+    .login-background {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        z-index: 0;
+    }
+
+    .shape {
+        position: absolute;
+        border-radius: 50%;
+        background: linear-gradient(135deg, rgba(67, 97, 238, 0.1) 0%, rgba(67, 97, 238, 0.05) 100%);
+    }
+
+    .shape-1 {
+        width: 300px;
+        height: 300px;
+        top: -100px;
+        left: -100px;
+    }
+
+    .shape-2 {
+        width: 200px;
+        height: 200px;
+        bottom: -50px;
+        left: 100px;
+    }
+
+    .shape-3 {
+        width: 150px;
+        height: 150px;
+        top: 150px;
+        right: 100px;
+    }
+
+    .shape-4 {
+        width: 250px;
+        height: 250px;
+        bottom: -100px;
+        right: -50px;
+    }
+
+    .login-card {
+        background-color: var(--card-bg);
+        border-radius: 16px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
+        padding: 40px;
+        width: 100%;
+        max-width: 420px;
+        z-index: 1;
+        transform: translateY(20px);
+        opacity: 0;
+        transition: all 0.4s ease;
+    }
+
+        .login-card.animate-in {
+            transform: translateY(0);
+            opacity: 1;
+        }
+
+    .login-header {
+        text-align: center;
+        margin-bottom: 32px;
+    }
+
+    .logo {
+        width: 50px;
+        height: 50px;
+        margin-bottom: 16px;
+        object-fit: contain;
+    }
+
+    .welcome-text {
+        font-size: 24px;
+        font-weight: 600;
+        margin-bottom: 8px;
+        color: var(--text-color);
+    }
+
+    .subtext {
+        font-size: 14px;
+        color: var(--text-light);
+        margin-bottom: 0;
+    }
+
+    .form-group {
+        margin-bottom: 20px;
+        opacity: 0;
+        transform: translateX(-10px);
+        transition: all 0.4s ease;
+    }
+
+        .form-group.animate-in {
+            opacity: 1;
+            transform: translateX(0);
+        }
+
+    .form-label {
+        display: block;
+        margin-bottom: 8px;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--text-color);
+    }
+
+    .input-container {
+        position: relative;
+        display: flex;
+        align-items: center;
+    }
+
+        .input-container svg {
+            position: absolute;
+            left: 12px;
+            z-index: 2;
+        }
+
+    .form-control {
+        width: 100%;
+        padding: 12px 12px 12px 40px;
+        border: 1px solid #e9ecef;
+        border-radius: 8px;
+        font-size: 14px;
+        transition: all 0.3s ease;
+        background-color: #f8f9fa;
+    }
+
+        .form-control:focus {
+            outline: none;
+            border-color: var(--primary-color);
+            box-shadow: 0 0 0 3px rgba(67, 97, 238, 0.2);
+            background-color: white;
+        }
+
+        .form-control::placeholder {
+            color: #adb5bd;
+        }
+
+    .validation-message {
+        display: block;
+        font-size: 12px;
+        color: var(--error-color);
+        margin-top: 4px;
+        height: 16px;
+    }
+
+    .validation-summary {
+        font-size: 13px;
+        color: var(--error-color);
+        margin-bottom: 16px;
+        padding: 8px 12px;
+        background-color: rgba(249, 65, 68, 0.1);
+        border-radius: 6px;
+        list-style-type: none;
+    }
+
+    .form-footer {
+        margin-top: 32px;
+        opacity: 0;
+        transform: translateY(10px);
+        transition: all 0.4s ease 0.2s;
+    }
+
+        .form-footer.animate-in {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+    .login-button {
+        width: 100%;
+        padding: 14px;
+        background-color: var(--primary-color);
+        color: white;
+        border: none;
+        border-radius: 8px;
+        font-size: 15px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: all 0.3s ease;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+    }
+
+        .login-button:hover {
+            background-color: var(--primary-dark);
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(67, 97, 238, 0.2);
+        }
+
+        .login-button:disabled {
+            background-color: #adb5bd;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+    .spinner {
+        width: 20px;
+        height: 20px;
+        border: 3px solid rgba(255, 255, 255, 0.3);
+        border-radius: 50%;
+        border-top-color: white;
+        animation: spin 1s ease-in-out infinite;
+    }
+
+    @@keyframes spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    .error-message {
+        margin-top: 16px;
+        padding: 12px;
+        background-color: rgba(249, 65, 68, 0.1);
+        color: var(--error-color);
+        border-radius: 8px;
+        font-size: 13px;
+        text-align: center;
+        opacity: 0;
+        transform: scale(0.9);
+        transition: all 0.3s ease;
+    }
+
+        .error-message.animate-in {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+    .login-footer {
+        margin-top: 24px;
+        text-align: center;
+    }
+
+    .forgot-password {
+        color: var(--text-light);
+        font-size: 13px;
+        text-decoration: none;
+        transition: color 0.2s ease;
+    }
+
+        .forgot-password:hover {
+            color: var(--primary-color);
+        }
+
+    /* Responsive adjustments */
+    @@media (max-width: 480px) {
+        .login-card {
+            padding: 30px 20px;
+        }
+    }
+</style>
+
+@code {
+    private LoginModel loginModel = new();
+    private string errorMessage = string.Empty;
+    private bool isLoading = false;
+    private string cardAnimation = "";
+    private string inputAnimation = "";
+    private string buttonAnimation = "";
+    private string errorAnimation = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            NavigationManager.NavigateTo("/dashboard");
+        }
+
+        await Task.Delay(100);
+        cardAnimation = "animate-in";
+        await Task.Delay(200);
+        inputAnimation = "animate-in";
+        await Task.Delay(200);
+        buttonAnimation = "animate-in";
+    }
+
+    private async Task HandleLogin()
+    {
+        errorMessage = string.Empty;
+        errorAnimation = "";
+        isLoading = true;
+
+        try
+        {
+            var response = await AuthService.Login(loginModel);
+
+            if (response.StatusCode == 200 && response.Data != null)
+            {
+                await LocalStorage.SetItemAsync("authToken", response.Data.Token);
+                var authProvider = (CustomAuthStateProvider)AuthenticationStateProvider;
+                authProvider.NotifyUserAuthentication(response.Data.Token);
+                NavigationManager.NavigateTo("/dashboard");
+            }
+            else
+            {
+                errorMessage = response.Message ?? "Login failed. Please try again.";
+                errorAnimation = "animate-in";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "An error occurred during login. Please try again.";
+            errorAnimation = "animate-in";
+            Console.WriteLine($"Login error: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+}

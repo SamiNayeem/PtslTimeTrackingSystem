@@ -1,0 +1,1442 @@
+﻿@page "/announcements"
+@inject HttpClient Http
+@inject IJSRuntime JSRuntime
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize]
+@using System.ComponentModel.DataAnnotations
+@using System.Text.Json.Serialization
+
+<div class="notices-container">
+    <!-- Header Section -->
+    <div class="header-section">
+        <div class="header-left">
+            <h2><i class="fas fa-bullhorn"></i> Announcements</h2>
+        </div>
+
+        <div class="header-right">
+            <div class="unread-badge" title="Unread announcements">
+                <i class="fas fa-bell"></i>
+                @if (noticeResponse?.Data?.TotalUnreadMessages > 0)
+                {
+                    <span class="badge-count">@noticeResponse.Data.TotalUnreadMessages</span>
+                }
+            </div>
+            <button class="btn-create" @onclick="OpenCreateModal">
+                <i class="fas fa-plus"></i> Create Notice
+            </button>
+        </div>
+    </div>
+
+    <div class="search-pagination">
+        <div class="search-box">
+            <i class="fas fa-search"></i>
+            <input type="text" placeholder="Search announcements..."
+                   @bind="searchQuery"
+                   @oninput="async () => await DelayedSearch()" />
+        </div>
+        <div class="pagination">
+            <button class="btn-pagination" disabled="@(!noticeResponse?.Data?.HasPrevious)"
+                    @onclick="async () => await ChangePage(noticeResponse.Data.CurrentPage - 1)">
+                <i class="fas fa-chevron-left"></i>
+            </button>
+            <span class="page-indicator">Page @(noticeResponse?.Data?.CurrentPage ?? 1) of @(noticeResponse?.Data?.TotalPages ?? 1)</span>
+            <button class="btn-pagination" disabled="@(!noticeResponse?.Data?.HasNext)"
+                    @onclick="async () => await ChangePage(noticeResponse.Data.CurrentPage + 1)">
+                <i class="fas fa-chevron-right"></i>
+            </button>
+        </div>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="loading-state">
+            <div class="spinner"></div>
+            <p>Loading announcements...</p>
+        </div>
+    }
+    else if (noticeResponse?.Data?.Notices?.Any() ?? false)
+    {
+        <div class="notices-grid">
+            @foreach (var notice in noticeResponse.Data.Notices)
+            {
+                <div class="notice-card @(notice.IsRead ? "" : "unread")"
+                     @onclick="async () => await ViewAnnouncement(notice)">
+                    <div class="card-header">
+                        <span class="notice-badge @(notice.NoticeType.Id == 1 ? "individual" : "group")">
+                            @notice.NoticeType.Type
+                        </span>
+                        <span class="notice-date">
+                            @notice.CreatedAt.ToString("MMM dd, yyyy hh:mm tt")
+                        </span>
+                    </div>
+                    <h3 class="notice-title">@notice.Title</h3>
+                    <p class="notice-preview">@GetPreviewText(notice.Description)</p>
+
+                    @if (!string.IsNullOrEmpty(notice.NoticeImage))
+                    {
+                        <div class="notice-image">
+                            <img src="data:image/jpeg;base64,@notice.NoticeImage"
+                                 alt="Notice image"
+                                 loading="lazy" />
+                        </div>
+                    }
+
+                    <div class="card-footer">
+                        <div class="author-info">
+                            <div class="author-avatar">
+                                @if (!string.IsNullOrEmpty(notice.User.ImageBase64))
+                                {
+                                    <img src="data:image/jpeg;base64,@notice.User.ImageBase64"
+                                         alt="@notice.User.Name"
+                                         class="avatar-image" />
+                                }
+                                else
+                                {
+                                    <i class="fas fa-user-circle"></i>
+                                }
+                            </div>
+                            <div class="author-details">
+                                <span class="author-name">@notice.User.Name</span>
+                                <span class="author-designation">@notice.User.Designation</span>
+                            </div>
+                        </div>
+                        @if (!notice.IsRead)
+                        {
+                            <span class="unread-tag">NEW</span>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <div class="empty-state">
+            <i class="fas fa-newspaper"></i>
+            <h3>No announcements found</h3>
+            <p>There are currently no announcements to display</p>
+            <button class="btn-retry" @onclick="LoadNotices">
+                <i class="fas fa-redo"></i> Try Again
+            </button>
+        </div>
+    }
+</div>
+
+<!-- Create Announcement Modal -->
+@if (showCreateModal)
+{
+    <div class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Create New Announcement</h3>
+                <button class="modal-close" @onclick="CloseCreateModal">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+
+            <div class="modal-body">
+                <div class="form-group">
+                    <label>Announcement Type *</label>
+                    <select class="form-control" @bind="newNotice.NoticeTypeId">
+                        <option value="1">Group</option>
+                        <option value="2">Individual</option>
+                    </select>
+                </div>
+
+                @if (showUserDropdown)
+                {
+                    <div class="form-group">
+                        <label>Recipient *</label>
+                        @if (isLoadingUsers)
+                        {
+                            <div class="loading-select">
+                                <i class="fas fa-spinner fa-spin"></i> Loading users...
+                            </div>
+                        }
+                        else
+                        {
+                            <select class="form-control" @bind="selectedRecipient">
+                                <option value="">Select Recipient</option>
+                                @foreach (var user in users)
+                                {
+                                    <option value="@user.PtslId">@user.Name (@user.PtslId)</option>
+                                }
+                            </select>
+                        }
+                    </div>
+                }
+
+                <div class="form-group">
+                    <label>Title *</label>
+                    <input type="text" class="form-control" @bind="newNotice.Title" placeholder="Enter announcement title" />
+                    @if (string.IsNullOrWhiteSpace(newNotice.Title) && formSubmitted)
+                    {
+                        <span class="validation-error">Title is required</span>
+                    }
+                </div>
+
+                <div class="form-group">
+                    <label>Description *</label>
+                    <textarea class="form-control" rows="5" @bind="newNotice.Description" placeholder="Enter announcement details"></textarea>
+                    @if (string.IsNullOrWhiteSpace(newNotice.Description) && formSubmitted)
+                    {
+                        <span class="validation-error">Description is required</span>
+                    }
+                </div>
+
+                <div class="form-group">
+                    <label>Image (Optional)</label>
+                    <div class="file-upload-container">
+                        <label class="file-upload-label">
+                            @* <InputFile OnChange="HandleImageUpload" accept="image/*" /> *@
+                            <span class="upload-button">
+                                <i class="fas fa-cloud-upload-alt"></i> Choose Image
+                            </span>
+                            <span class="file-info">@(imageFile != null ? imageFile.Name : "No file selected")</span>
+                        </label>
+                        @if (!string.IsNullOrEmpty(uploadError))
+                        {
+                            <div class="upload-error">@uploadError</div>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(imagePreview))
+                    {
+                        <div class="image-preview">
+                            <img src="@imagePreview" alt="Preview" />
+                            <button type="button" class="btn-remove-image" @onclick="RemoveImage">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    }
+                    <div class="file-requirements">
+                        <small>Max file size: 5MB | Supported formats: JPG, PNG, GIF</small>
+                    </div>
+                </div>
+
+                <div class="modal-footer">
+                    <button type="button" class="btn-secondary" @onclick="CloseCreateModal">
+                        Cancel
+                    </button>
+                    <button type="button" class="btn-primary" @onclick="CreateNotice" disabled="@isCreating">
+                        @if (isCreating)
+                        {
+                            <i class="fas fa-spinner fa-spin"></i> <span>Creating...</span>
+                        }
+                        else
+                        {
+                            <span>Create Announcement</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- Announcement Detail Modal -->
+@if (selectedNotice != null)
+{
+    <div class="modal-overlay">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>@selectedNotice.Title</h3>
+                <button class="modal-close" @onclick="CloseDetailModal">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="notice-meta">
+                    <span class="notice-badge @(selectedNotice.NoticeType.Id == 1 ? "individual" : "group")">
+                        @selectedNotice.NoticeType.Type Announcement
+                    </span>
+                    <span class="notice-date">
+                        @selectedNotice.CreatedAt.ToString("MMMM dd, yyyy 'at' hh:mm tt")
+                    </span>
+                </div>
+
+                @if (!string.IsNullOrEmpty(selectedNotice.NoticeImage))
+                {
+                    <div class="notice-image-modal">
+                        <img src="data:image/jpeg;base64,@selectedNotice.NoticeImage"
+                             alt="Announcement image" />
+                    </div>
+                }
+
+                <div class="notice-content">
+                    @((MarkupString)selectedNotice.Description)
+                </div>
+
+                <div class="notice-author">
+                    <div class="author-avatar">
+                        @if (!string.IsNullOrEmpty(selectedNotice.User.ImageBase64))
+                        {
+                            <img src="data:image/jpeg;base64,@selectedNotice.User.ImageBase64"
+                                 alt="@selectedNotice.User.Name"
+                                 class="avatar-image" />
+                        }
+                        else
+                        {
+                            <i class="fas fa-user-circle"></i>
+                        }
+                    </div>
+                    <div class="author-info">
+                        <span class="author-name">@selectedNotice.User.Name</span>
+                        <span class="author-designation">@selectedNotice.User.Designation</span>
+                        <span class="notice-date">Posted on @selectedNotice.CreatedAt.ToString("MMMM dd, yyyy")</span>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-dismiss" @onclick="CloseDetailModal">
+                    Close
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<style>
+    :root {
+        --primary: #4051b5;
+        --primary-light: #eef1fc;
+        --primary-dark: #344399;
+        --secondary: #6c757d;
+        --success: #28a745;
+        --danger: #dc3545;
+        --warning: #ffc107;
+        --info: #17a2b8;
+        --light: #f8f9fa;
+        --dark: #343a40;
+        --border: #e0e0e0;
+        --radius: 8px;
+        --shadow: 0 2px 12px rgba(0,0,0,0.08);
+        --shadow-md: 0 4px 6px rgba(0,0,0,0.1);
+        --shadow-lg: 0 10px 25px rgba(0,0,0,0.2);
+        --transition: all 0.2s ease;
+    }
+
+    /* Base Styles */
+    body {
+        font-family: 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+        line-height: 1.6;
+        color: #333;
+    }
+
+    /* Container Styles */
+    .notices-container {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 2rem 1.5rem;
+    }
+
+    /* Header Styles */
+    .header-section {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 1.5rem;
+        padding-bottom: 1rem;
+        border-bottom: 1px solid var(--border);
+    }
+
+        .header-section h2 {
+            font-size: 1.75rem;
+            font-weight: 600;
+            color: var(--dark);
+            margin: 0;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+    .header-right {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+    }
+
+    /* Create Button */
+    .btn-create {
+        padding: 0.5rem 1.25rem;
+        background-color: var(--primary);
+        color: white;
+        border: none;
+        border-radius: var(--radius);
+        font-weight: 500;
+        cursor: pointer;
+        transition: var(--transition);
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        box-shadow: var(--shadow);
+    }
+
+        .btn-create:hover {
+            background-color: var(--primary-dark);
+            transform: translateY(-1px);
+        }
+
+    /* Unread Badge */
+    .unread-badge {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: white;
+        border-radius: 50%;
+        box-shadow: var(--shadow);
+        cursor: pointer;
+        transition: var(--transition);
+    }
+
+        .unread-badge:hover {
+            transform: scale(1.05);
+        }
+
+    .badge-count {
+        position: absolute;
+        top: -5px;
+        right: -5px;
+        background-color: var(--danger);
+        color: white;
+        border-radius: 50%;
+        width: 20px;
+        height: 20px;
+        font-size: 0.7rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 600;
+    }
+
+    /* Search and Pagination */
+    .search-pagination {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 2rem;
+        flex-wrap: wrap;
+        gap: 1rem;
+    }
+
+    .search-box {
+        flex: 1;
+        min-width: 250px;
+        max-width: 400px;
+        position: relative;
+    }
+
+        .search-box i {
+            position: absolute;
+            left: 1rem;
+            top: 50%;
+            transform: translateY(-50%);
+            color: var(--secondary);
+        }
+
+        .search-box input {
+            width: 100%;
+            padding: 0.75rem 1rem 0.75rem 2.5rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            font-size: 0.9375rem;
+            transition: var(--transition);
+        }
+
+            .search-box input:focus {
+                border-color: var(--primary);
+                box-shadow: 0 0 0 2px rgba(64, 81, 181, 0.2);
+                outline: none;
+            }
+
+    .pagination {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .btn-pagination {
+        width: 36px;
+        height: 36px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background-color: white;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        cursor: pointer;
+        transition: var(--transition);
+    }
+
+        .btn-pagination:hover:not(:disabled) {
+            background-color: var(--primary-light);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+        .btn-pagination:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+    .page-indicator {
+        font-size: 0.875rem;
+        color: var(--secondary);
+        min-width: 100px;
+        text-align: center;
+    }
+
+    /* Loading State */
+    .loading-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 3rem;
+        background-color: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+
+    .spinner {
+        width: 40px;
+        height: 40px;
+        border: 3px solid rgba(64, 81, 181, 0.2);
+        border-top-color: var(--primary);
+        border-radius: 50%;
+        animation: spin 1s linear infinite;
+        margin-bottom: 1rem;
+    }
+
+    @@keyframes spin {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+
+    /* Notices Grid */
+    .notices-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 1.5rem;
+    }
+
+    /* Notice Card */
+    .notice-card {
+        background-color: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        overflow: hidden;
+        cursor: pointer;
+        transition: var(--transition);
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        width: 100%;
+    }
+
+        .notice-card:hover {
+            transform: translateY(-5px);
+            box-shadow: var(--shadow-lg);
+        }
+
+        .notice-card.unread {
+            border-left: 4px solid var(--primary);
+            background-color: var(--primary-light);
+        }
+
+    .card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 1rem 1.25rem 0;
+    }
+
+    .notice-badge {
+        font-size: 0.7rem;
+        font-weight: 600;
+        padding: 0.25rem 0.5rem;
+        border-radius: 4px;
+        text-transform: uppercase;
+    }
+
+        .notice-badge.group {
+            background: rgba(64, 81, 181, 0.1);
+            color: var(--primary);
+        }
+
+        .notice-badge.individual {
+            background: rgba(40, 167, 69, 0.1);
+            color: var(--success);
+        }
+
+    .notice-date {
+        font-size: 0.75rem;
+        color: var(--secondary);
+    }
+
+    .notice-title {
+        font-size: 1.1rem;
+        font-weight: 600;
+        margin: 0.75rem 1.25rem 0.5rem;
+        color: var(--dark);
+    }
+
+    .notice-preview {
+        font-size: 0.875rem;
+        color: var(--secondary);
+        margin: 0 1.25rem 1rem;
+        line-height: 1.5;
+        flex-grow: 1;
+    }
+
+    .notice-image {
+        width: 100%;
+        height: 180px;
+        overflow: hidden;
+    }
+
+        .notice-image img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transition: transform 0.3s ease;
+        }
+
+    .notice-card:hover .notice-image img {
+        transform: scale(1.03);
+    }
+
+    .card-footer {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 0.75rem 1.25rem;
+        border-top: 1px solid var(--border);
+        margin-top: auto;
+    }
+
+    .author-info {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .author-avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background-color: var(--light);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+        .author-avatar i {
+            color: var(--secondary);
+            font-size: 1.25rem;
+        }
+
+    .author-name {
+        font-size: 0.875rem;
+        font-weight: 500;
+    }
+
+    .unread-tag {
+        font-size: 0.7rem;
+        font-weight: 700;
+        color: var(--primary);
+        text-transform: uppercase;
+    }
+
+    /* Empty State */
+    .empty-state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 3rem;
+        text-align: center;
+        background-color: white;
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+
+        .empty-state i {
+            font-size: 3rem;
+            color: #adb5bd;
+            margin-bottom: 1rem;
+        }
+
+        .empty-state h3 {
+            font-size: 1.25rem;
+            margin-bottom: 0.5rem;
+            color: var(--dark);
+        }
+
+        .empty-state p {
+            color: var(--secondary);
+            margin-bottom: 1.5rem;
+        }
+
+    .btn-retry {
+        padding: 0.5rem 1.25rem;
+        background-color: white;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        transition: var(--transition);
+    }
+
+        .btn-retry:hover {
+            background-color: var(--primary-light);
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+
+    /* Modal Styles */
+    .modal-overlay {
+        position: fixed;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        background-color: rgba(0,0,0,0.5);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 1000;
+        padding: 1rem;
+        backdrop-filter: blur(3px);
+    }
+
+    .modal-content {
+        background-color: white;
+        border-radius: var(--radius);
+        width: 100%;
+        max-width: 800px;
+        max-height: 90vh;
+        overflow-y: auto;
+        box-shadow: var(--shadow-lg);
+        animation: modalFadeIn 0.3s ease-out;
+    }
+
+    @@keyframes modalFadeIn {
+        from {
+            opacity: 0;
+            transform: translateY(20px);
+        }
+
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+
+    .modal-header {
+        padding: 1.5rem;
+        border-bottom: 1px solid var(--border);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        position: sticky;
+        top: 0;
+        background-color: white;
+        z-index: 10;
+    }
+
+        .modal-header h3 {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: var(--dark);
+            margin: 0;
+        }
+
+    .modal-close {
+        width: 36px;
+        height: 36px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: none;
+        border: none;
+        border-radius: 50%;
+        cursor: pointer;
+        transition: var(--transition);
+    }
+
+        .modal-close:hover {
+            background-color: var(--light);
+        }
+
+    .modal-body {
+        padding: 1.5rem;
+    }
+
+    /* Form Styles */
+    .form-group {
+        margin-bottom: 1.5rem;
+    }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+            color: var(--dark);
+        }
+
+    .form-control {
+        width: 100%;
+        padding: 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        font-size: 1rem;
+        transition: var(--transition);
+    }
+
+        .form-control:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 2px rgba(64, 81, 181, 0.2);
+        }
+
+    textarea.form-control {
+        min-height: 120px;
+        resize: vertical;
+    }
+
+    /* File Upload */
+    .file-upload-container {
+        margin-bottom: 0.5rem;
+    }
+
+    .file-upload-label {
+        display: flex;
+        flex-direction: column;
+        cursor: pointer;
+    }
+
+    .upload-button {
+        padding: 0.75rem;
+        background-color: var(--primary-light);
+        color: var(--primary);
+        border: 1px dashed var(--primary);
+        border-radius: var(--radius);
+        text-align: center;
+        font-weight: 500;
+        transition: var(--transition);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+    }
+
+        .upload-button:hover {
+            background-color: rgba(64, 81, 181, 0.15);
+        }
+
+    .file-info {
+        font-size: 0.875rem;
+        color: var(--secondary);
+        margin-top: 0.5rem;
+        text-align: center;
+    }
+
+    .file-requirements {
+        font-size: 0.75rem;
+        color: var(--secondary);
+        text-align: center;
+    }
+
+    .upload-error {
+        color: var(--danger);
+        font-size: 0.875rem;
+        margin-top: 0.25rem;
+    }
+
+    /* Image Preview */
+    .image-preview {
+        position: relative;
+        margin-top: 1rem;
+        width: 100%;
+        max-height: 300px;
+        overflow: hidden;
+        border-radius: var(--radius);
+        border: 1px solid var(--border);
+    }
+
+        .image-preview img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+    .btn-remove-image {
+        position: absolute;
+        top: 0.5rem;
+        right: 0.5rem;
+        width: 30px;
+        height: 30px;
+        background-color: rgba(0,0,0,0.5);
+        color: white;
+        border: none;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: var(--transition);
+    }
+
+        .btn-remove-image:hover {
+            background-color: rgba(0,0,0,0.7);
+        }
+
+    /* Validation */
+    .validation-error {
+        color: var(--danger);
+        font-size: 0.875rem;
+        margin-top: 0.25rem;
+        display: block;
+    }
+
+    /* Loading Select */
+    .loading-select {
+        padding: 0.75rem;
+        background-color: var(--light);
+        border-radius: var(--radius);
+        text-align: center;
+        color: var(--secondary);
+    }
+
+    /* Modal Footer */
+    .modal-footer {
+        padding: 1rem 1.5rem;
+        border-top: 1px solid var(--border);
+        display: flex;
+        justify-content: flex-end;
+        gap: 1rem;
+    }
+
+    .btn-primary {
+        padding: 0.75rem 1.5rem;
+        background-color: var(--primary);
+        color: white;
+        border: none;
+        border-radius: var(--radius);
+        cursor: pointer;
+        font-weight: 500;
+        transition: var(--transition);
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+    }
+
+        .btn-primary:hover {
+            background-color: var(--primary-dark);
+        }
+
+        .btn-primary:disabled {
+            background-color: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+    .btn-secondary {
+        padding: 0.75rem 1.5rem;
+        background-color: white;
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        cursor: pointer;
+        font-weight: 500;
+        transition: var(--transition);
+        color: red;
+    }
+
+        .btn-secondary:hover {
+            background-color: var(--light);
+        }
+
+    .btn-dismiss {
+        padding: 0.75rem 1.5rem;
+        background-color: var(--primary);
+        color: white;
+        border: none;
+        border-radius: var(--radius);
+        cursor: pointer;
+        font-weight: 500;
+    }
+
+    /* Notice Detail Styles */
+    .notice-meta {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        margin-bottom: 1.5rem;
+        flex-wrap: wrap;
+    }
+
+    .notice-image-modal {
+        width: 100%;
+        max-height: 400px;
+        overflow: hidden;
+        border-radius: var(--radius);
+        margin-bottom: 1.5rem;
+        border: 1px solid var(--border);
+    }
+
+        .notice-image-modal img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+    .notice-content {
+        margin-bottom: 2rem;
+        line-height: 1.7;
+    }
+
+    .notice-author {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        padding-top: 1.5rem;
+        border-top: 1px solid var(--border);
+    }
+
+    /* Responsive Styles */
+    @@media (max-width: 768px) {
+        .header-section {
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 1rem;
+        }
+
+        .header-right {
+            width: 100%;
+            justify-content: space-between;
+        }
+
+        .search-pagination {
+            flex-direction: column;
+            gap: 1rem;
+        }
+
+        .search-box {
+            max-width: 100%;
+            width: 100%;
+        }
+
+        .notices-grid {
+            grid-template-columns: 1fr;
+        }
+
+        .modal-content {
+            max-height: 85vh;
+        }
+    }
+
+    @@media (max-width: 480px) {
+        .notices-container {
+            padding: 1rem;
+        }
+
+        .modal-body {
+            padding: 1rem;
+        }
+
+        .modal-footer {
+            flex-direction: column-reverse;
+            gap: 0.75rem;
+        }
+
+        .btn-primary, .btn-secondary {
+            width: 100%;
+            justify-content: center;
+        }
+    }
+
+    .avatar-image {
+        width: 100%;
+        height: 100%;
+        border-radius: 50%;
+        object-fit: cover;
+    }
+
+    .author-designation {
+        font-size: 0.75rem;
+        color: var(--secondary);
+        display: block;
+    }
+</style>
+
+@code {
+    // Notice List State
+    private NoticeResponse noticeResponse = new();
+    private bool isLoading = false;
+    private string searchQuery = "";
+    private string selectedFilter = "all";
+    private Notice? selectedNotice;
+    private Timer? debounceTimer;
+    private const int PageSize = 12;
+
+    // Create Notice State
+    private bool showCreateModal = false;
+    private PostNoticeRequest newNotice = new();
+    private bool isCreating = false;
+    private string imagePreview = "";
+    private string selectedRecipient = "";
+    private bool showUserDropdown = false;
+    private List<User> users = new();
+    private bool isLoadingUsers = false;
+    private IBrowserFile? imageFile;
+    private string uploadError = "";
+    private bool formSubmitted = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadNotices();
+    }
+
+    private async Task LoadNotices()
+    {
+        isLoading = true;
+        StateHasChanged();
+
+        try
+        {
+            var request = new NoticeRequest
+                {
+                    Amount = PageSize,
+                    CurrentPage = noticeResponse?.Data?.CurrentPage ?? 1,
+                    SearchQuery = searchQuery,
+                    Filter = selectedFilter
+                };
+
+            var response = await Http.PostAsJsonAsync("api/Notice/GetNotices", request);
+            if (response.IsSuccessStatusCode)
+            {
+                noticeResponse = await response.Content.ReadFromJsonAsync<NoticeResponse>() ?? new NoticeResponse();
+            }
+            else
+            {
+                Console.Error.WriteLine($"Error loading notices: {response.StatusCode}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error loading notices: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+            StateHasChanged();
+        }
+    }
+
+    private void OpenCreateModal()
+    {
+        showCreateModal = true;
+        newNotice = new PostNoticeRequest { NoticeTypeId = 1 };
+        imagePreview = "";
+        selectedRecipient = "";
+        showUserDropdown = false;
+        uploadError = "";
+        imageFile = null;
+        formSubmitted = false;
+    }
+
+    private void CloseCreateModal()
+    {
+        showCreateModal = false;
+    }
+
+    private void CloseDetailModal()
+    {
+        selectedNotice = null;
+    }
+
+    private async Task OnNoticeTypeChange()
+    {
+        showUserDropdown = newNotice.NoticeTypeId == 2;
+
+        if (showUserDropdown && !users.Any())
+        {
+            await LoadUsers();
+        }
+    }
+
+    private async Task LoadUsers()
+    {
+        isLoadingUsers = true;
+        StateHasChanged();
+
+        try
+        {
+            var response = await Http.GetAsync("api/UserList/GetUserList");
+            if (response.IsSuccessStatusCode)
+            {
+                var apiResponse = await response.Content.ReadFromJsonAsync<ApiResponse<List<User>>>();
+                users = apiResponse?.Data ?? new List<User>();
+            }
+            else
+            {
+                Console.Error.WriteLine($"Error loading users: {response.StatusCode}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error loading users: {ex.Message}");
+            users = new List<User>();
+        }
+        finally
+        {
+            isLoadingUsers = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task HandleImageUpload(InputFileChangeEventArgs e)
+    {
+        uploadError = "";
+        imageFile = e.File;
+
+        try
+        {
+            if (imageFile != null)
+            {
+                // Validate file size (5MB limit)
+                const int maxFileSize = 5 * 1024 * 1024;
+                if (imageFile.Size > maxFileSize)
+                {
+                    uploadError = "File size exceeds 5MB limit";
+                    return;
+                }
+
+                // Validate file type
+                var allowedContentTypes = new List<string> { "image/jpeg", "image/png", "image/gif" };
+                if (!allowedContentTypes.Contains(imageFile.ContentType))
+                {
+                    uploadError = "Only JPG, PNG, and GIF images are allowed";
+                    return;
+                }
+
+                // Read and convert to base64
+                using var memoryStream = new MemoryStream();
+                await imageFile.OpenReadStream(maxFileSize).CopyToAsync(memoryStream);
+                var imageBytes = memoryStream.ToArray();
+                var base64String = Convert.ToBase64String(imageBytes);
+
+                // Set the preview and the base64 string for the request
+                imagePreview = $"data:{imageFile.ContentType};base64,{base64String}";
+                newNotice.Image = base64String;
+            }
+        }
+        catch (Exception ex)
+        {
+            uploadError = $"Error uploading image: {ex.Message}";
+            Console.WriteLine(uploadError);
+        }
+        finally
+        {
+            StateHasChanged();
+        }
+    }
+
+    private void RemoveImage()
+    {
+        imagePreview = "";
+        newNotice.Image = "";
+        imageFile = null;
+        uploadError = "";
+        StateHasChanged();
+    }
+
+    private async Task CreateNotice()
+    {
+        formSubmitted = true;
+
+        // Validation
+        if (string.IsNullOrWhiteSpace(newNotice.Title) ||
+            string.IsNullOrWhiteSpace(newNotice.Description) ||
+            (newNotice.NoticeTypeId == 2 && string.IsNullOrEmpty(selectedRecipient)))
+        {
+            StateHasChanged();
+            return;
+        }
+
+        isCreating = true;
+        StateHasChanged();
+
+        try
+        {
+            // Prepare the request
+            var request = new
+            {
+                newNotice.Title,
+                newNotice.Description,
+                newNotice.NoticeTypeId,
+                newNotice.Image,
+                RecipientPtslId = newNotice.NoticeTypeId == 2 ? selectedRecipient : null
+            };
+
+            var response = await Http.PostAsJsonAsync("api/Notice/PostNotice", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadNotices();
+                CloseCreateModal();
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                Console.Error.WriteLine($"Error creating notice: {error}");
+                // You might want to show this error to the user
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"Error creating notice: {ex.Message}");
+        }
+        finally
+        {
+            isCreating = false;
+            StateHasChanged();
+        }
+    }
+
+    private async Task DelayedSearch()
+    {
+        debounceTimer?.Dispose();
+        debounceTimer = new Timer(async _ =>
+        {
+            await InvokeAsync(async () =>
+            {
+                if (noticeResponse?.Data != null)
+                {
+                    noticeResponse.Data.CurrentPage = 1;
+                }
+                await LoadNotices();
+            });
+        }, null, 500, Timeout.Infinite);
+    }
+
+    private async Task ChangePage(int newPage)
+    {
+        if (noticeResponse?.Data == null) return;
+
+        noticeResponse.Data.CurrentPage = newPage;
+        await LoadNotices();
+    }
+
+    private string GetPreviewText(string description)
+    {
+        if (string.IsNullOrWhiteSpace(description))
+            return "";
+
+        const int maxLength = 100;
+        return description.Length > maxLength
+            ? description.Substring(0, maxLength) + "..."
+            : description;
+    }
+
+    private async Task ViewAnnouncement(Notice notice)
+    {
+        selectedNotice = notice;
+
+        if (!notice.IsRead)
+        {
+            try
+            {
+                await Http.PostAsJsonAsync("api/Notice/MarkAsRead", new { notice.Id });
+                notice.IsRead = true;
+
+                if (noticeResponse?.Data != null && noticeResponse.Data.TotalUnreadMessages > 0)
+                {
+                    noticeResponse.Data.TotalUnreadMessages--;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Error marking notice as read: {ex.Message}");
+            }
+        }
+    }
+
+    public class NoticeRequest
+    {
+        public int Amount { get; set; } = 12;
+        public int CurrentPage { get; set; } = 1;
+        public string SearchQuery { get; set; } = "";
+        public string Filter { get; set; } = "all";
+    }
+
+    public class NoticeResponse
+    {
+        public int StatusCode { get; set; }
+        public string Message { get; set; } = "";
+        public NoticeData Data { get; set; } = new();
+    }
+
+    public class NoticeData
+    {
+        public int CurrentPage { get; set; } = 1;
+        public int TotalPages { get; set; } = 1;
+        public bool HasNext { get; set; }
+        public bool HasPrevious { get; set; }
+        public int TotalUnreadMessages { get; set; }
+        public List<Notice> Notices { get; set; } = new();
+    }
+
+    public class Notice
+    {
+        public int Id { get; set; }
+        public string Title { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string? NoticeImage { get; set; } // Changed from Image to NoticeImage
+        public DateTime CreatedAt { get; set; }
+        public NoticeType NoticeType { get; set; } = new(); // Changed from NoticeTypeId to NoticeType object
+        public bool IsRead { get; set; }
+        public User User { get; set; } = new(); // Changed from CreatedBy string to User object
+    }
+    public class NoticeType
+    {
+        public int Id { get; set; }
+        public string Type { get; set; } = "";
+    }
+
+    public class PostNoticeRequest
+    {
+        [Required(ErrorMessage = "Title is required")]
+        public string Title { get; set; } = "";
+
+        [Required(ErrorMessage = "Description is required")]
+        public string Description { get; set; } = "";
+
+        [Required(ErrorMessage = "Notice type is required")]
+        [Range(1, 2, ErrorMessage = "Invalid notice type")]
+        public int NoticeTypeId { get; set; }
+
+        public string? Image { get; set; }
+    }
+
+    public class User
+    {
+        public string PtslId { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string Designation { get; set; } = "";
+        public string ImageBase64 { get; set; } = "";
+    }
+
+    public class ApiResponse<T>
+    {
+        public int StatusCode { get; set; }
+        public string Message { get; set; } = "";
+        public T Data { get; set; } = default!;
+    }
+}
